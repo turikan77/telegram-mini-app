@@ -7,7 +7,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <!-- Version 15.32: статус готовности задачи в таблице списка идей -->
-    <meta name="anod-build" content="15.54-telegram-theme-contrast">
+    <meta name="anod-build" content="15.56-manual-testers">
     <title>АНОД Наставник</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <style>
@@ -685,7 +685,23 @@
             .status-segment.ready, .project-status-line.ready { color: var(--anod-green-text); }
             .status-segment.attention, .project-status-line.attention { color: var(--anod-yellow-text); }
         }
-</style>
+        /* HOTFIX 15.56: компактное ручное назначение тестировщиков. */
+        .tester-heading-row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:12px; }
+        .tester-plus-button { min-width:31px; height:31px; border-radius:9px; border:1px solid rgba(90,150,106,.45);
+            background:#dff4e6; color:#216b3b; font-size:23px; line-height:1; font-weight:700; cursor:pointer; }
+        .tester-plus-button:disabled { opacity:.45; cursor:default; }
+        .tester-guest-line { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding-left:12px; }
+        .tester-guest-tag { font-size:12px; color:var(--anod-muted); }
+        .tester-link-button { border:1px solid var(--anod-border,rgba(120,120,120,.26)); border-radius:8px;
+            background:var(--anod-panel,var(--tg-theme-secondary-bg-color,#f6f6f6)); color:var(--anod-text); padding:5px 8px; font-size:12px; cursor:pointer; }
+        .tester-candidate-list { display:flex; flex-direction:column; gap:6px; max-height:250px; overflow-y:auto; margin:10px 0; }
+        .tester-candidate { background:var(--anod-panel,var(--tg-theme-secondary-bg-color,#f6f6f6));
+            color:var(--anod-text); border:1px solid rgba(120,120,120,.24); border-radius:9px;
+            padding:10px; text-align:left; cursor:pointer; }
+        .tester-candidate.selected { outline:2px solid var(--tg-theme-button-color,#3584c9); }
+        .tester-option-row { display:flex; flex-wrap:wrap; gap:12px; margin-bottom:10px; }
+        .tester-option-row label { display:flex; align-items:center; gap:6px; cursor:pointer; }
+    </style>
 </head>
 <body>
 <div id="loading">Загружаем приложение...</div>
@@ -734,6 +750,7 @@
         </div>
         <button id="notificationSettingsButton" class="idea-bank-button" onclick="openNotificationSettings()">Настройка уведомлений 🔔</button>
         <button id="surveyButton" class="idea-bank-button hidden" onclick="openSurveysPage()">Опросы</button>
+        <button id="unlinkedTestersButton" class="idea-bank-button hidden" onclick="openUnlinkedTesterRecords()">Связать незарегистрированных тестировщиков</button>
         <button id="globalIdeaBankButton" class="idea-bank-button hidden" onclick="openGlobalIdeaBank()">Банк идей для задач</button>
         <div class="section-title">Мои проекты</div>
         <div id="myProjectsList"></div>
@@ -2977,6 +2994,7 @@ async function refreshProjects() {
     renderProjectCards('myProjectsList', 'myProjectsEmpty', data.my_projects || []);
     renderProjectCards('currentProjectsList', 'currentProjectsEmpty', data.current_projects || []);
     refreshSurveyButtonState().catch(()=>{});
+    refreshUnlinkedTesterRecordsButton().catch(()=>{});
 }
 
 function renderProjectCards(listId, emptyId, projects) {
@@ -4703,7 +4721,165 @@ function renderParticipantsSection(w) {
     } else if (p.author_recruitment_open === false && p.show_limits) {
         const d=document.createElement('div'); d.className='muted'; d.style.marginTop='8px'; d.textContent='Набор авторов закрыт.'; card.appendChild(d);
     }
+    const testerHead=document.createElement('div');testerHead.className='participant-line tester-heading-row';
+    const testerLabel=document.createElement('strong');testerLabel.textContent='Тестировщики:';testerHead.appendChild(testerLabel);
+    if(p.can_add_testers){
+        const add=document.createElement('button');add.type='button';add.className='tester-plus-button';
+        add.textContent='+';add.title='Добавить тестировщика';add.setAttribute('aria-label','Добавить тестировщика');
+        add.disabled=Number(p.tester_occupied||0)>=Number(p.tester_count||0);
+        if(add.disabled)add.title='Все места тестировщиков заняты';
+        add.onclick=(ev)=>{ev.preventDefault();openManualTesterModal();};testerHead.appendChild(add);
+    }
+    card.appendChild(testerHead);
+    if(!(p.testers||[]).length){const empty=document.createElement('div');empty.className='muted';empty.style.paddingLeft='12px';empty.textContent='Пока нет тестировщиков.';card.appendChild(empty);}
+    (p.testers||[]).forEach(person=>{
+        const d=document.createElement('div');d.className='participant-line tester-guest-line';
+        if(person.guest_tester_id){
+            const name=document.createElement('span');name.textContent=person.name||'Не указано';d.appendChild(name);
+            const tag=document.createElement('span');tag.className='tester-guest-tag';tag.textContent='Не зарегистрирован';d.appendChild(tag);
+            if(p.can_link_testers){const link=document.createElement('button');link.type='button';link.className='tester-link-button';link.textContent='Связать';
+                link.onclick=()=>openManualTesterLinkModal(person.guest_tester_id,person.name);d.appendChild(link);}
+        }else{const name=document.createElement('span');name.innerHTML=personHtml(person);d.appendChild(name);}
+        card.appendChild(d);
+    });
+    if(p.show_limits){const counter=document.createElement('div');counter.className='muted';counter.style.marginTop='8px';
+        counter.textContent=`Занято ${Number(p.tester_occupied||0)} из ${Number(p.tester_count||0)} мест тестировщиков.`;card.appendChild(counter);}
     return card;
+}
+
+// HOTFIX 15.56: все запросы назначения сервер перепроверяет по правам администратора.
+let manualTesterSelectedId=null;
+let manualTesterSearchSeq=0;
+let manualTesterBusy=false;
+let manualTesterLinkGuestId=null;
+let manualTesterSearchProjectId=null;
+
+function manualTesterModeChanged(){
+    manualTesterSelectedId=null;
+    const registered=document.querySelector('input[name="wfTesterKind"]:checked')?.value==='registered';
+    const pick=document.getElementById('wfTesterRegistered');const guest=document.getElementById('wfTesterGuest');
+    if(pick)pick.style.display=registered?'':'none';if(guest)guest.style.display=registered?'none':'';
+    setWorkflowError('');
+}
+function openManualTesterModal(){
+    const p=currentWorkspace?.participants;if(!p?.can_add_testers)return;
+    if(Number(p.tester_occupied||0)>=Number(p.tester_count||0)){demo('Все места тестировщиков заняты.');return;}
+    manualTesterBusy=false;manualTesterSelectedId=null;manualTesterLinkGuestId=null;
+    manualTesterSearchProjectId=currentWorkspaceProjectId;manualTesterSearchSeq++;
+    const html=`<div class="workspace-note">Назначение выполнится без уведомления участника. Свободных мест: ${Math.max(0,Number(p.tester_count||0)-Number(p.tester_occupied||0))}.</div>
+    <div class="tester-option-row"><label><input type="radio" name="wfTesterKind" value="registered" checked onchange="manualTesterModeChanged()">Из участников Mini App</label>
+      <label><input type="radio" name="wfTesterKind" value="guest" onchange="manualTesterModeChanged()">Указать имя вручную</label></div>
+    <div id="wfTesterRegistered"><div class="field"><label>Найти пользователя</label>
+      <input id="wfTesterSearch" type="search" maxlength="120" autocomplete="off" placeholder="Введите имя или фамилию" oninput="searchManualTesterUsers()"></div>
+      <div id="wfTesterMatches" class="tester-candidate-list"><div class="muted">Введите не менее двух символов для поиска.</div></div></div>
+    <div id="wfTesterGuest" style="display:none"><div class="field"><label>Имя тестировщика</label>
+      <input id="wfTesterGuestName" maxlength="220" placeholder="Например, Алексей Смирнов"></div>
+      <div class="workspace-note">Без аккаунта Telegram человек будет учтён в финансовом отчёте, но не сможет получать тестовый комплект через Mini App.</div></div>`;
+    showWorkflowModal('Добавить тестировщика',html,[
+        {label:'Отмена',className:'button secondary',onClick:closeWorkflowModal},
+        {label:'Добавить в проект',id:'wfTesterSaveButton',onClick:submitManualTester}
+    ]);
+}
+async function searchManualTesterUsers(){
+    const el=document.getElementById('wfTesterSearch');const list=document.getElementById('wfTesterMatches');if(!el||!list)return;
+    const query=el.value.trim();const seq=++manualTesterSearchSeq;manualTesterSelectedId=null;
+    if(query.length<2){list.innerHTML='<div class="muted">Введите не менее двух символов для поиска.</div>';return;}
+    list.innerHTML='<div class="muted">Ищем пользователей...</div>';
+    try{
+        const data=await api(`/api/projects/${manualTesterSearchProjectId}/testers/candidates`,{
+            method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({init_data:tg.initData,query})
+        });
+        if(seq!==manualTesterSearchSeq||!document.getElementById('wfTesterMatches'))return;
+        list.innerHTML='';const people=data.people||[];
+        if(!people.length){list.innerHTML='<div class="muted">Пользователи не найдены. Уточните имя.</div>';return;}
+        people.forEach(person=>{
+            const b=document.createElement('button');b.type='button';b.className='tester-candidate';
+            b.textContent=person.name+(person.username?' (@'+person.username+')':'');
+            b.onclick=()=>{manualTesterSelectedId=Number(person.telegram_id);list.querySelectorAll('.tester-candidate').forEach(x=>x.classList.remove('selected'));b.classList.add('selected');setWorkflowError('');};
+            list.appendChild(b);
+        });
+    }catch(e){if(seq===manualTesterSearchSeq&&document.getElementById('wfTesterMatches'))setWorkflowError(e.message);}
+}
+async function submitManualTester(){
+    if(manualTesterBusy)return;
+    const registered=document.querySelector('input[name="wfTesterKind"]:checked')?.value==='registered';
+    const data={init_data:tg.initData};
+    if(registered){if(!manualTesterSelectedId){setWorkflowError('Выберите пользователя из результатов поиска.');return;}data.telegram_id=manualTesterSelectedId;}
+    else{const name=(document.getElementById('wfTesterGuestName')?.value||'').trim();if(name.length<2){setWorkflowError('Введите имя тестировщика.');return;}data.entered_name=name;}
+    const button=document.getElementById('wfTesterSaveButton');manualTesterBusy=true;if(button)button.disabled=true;
+    try{
+        const result=await api(`/api/projects/${currentWorkspaceProjectId}/testers/manual`,{
+            method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)
+        });
+        closeWorkflowModal();await refreshProjectWorkspace();
+        const participants=document.querySelector('#workspaceContent > details');if(participants)participants.open=true;
+        await refreshProjects();
+        if(result.already_member)demo('Этот тестировщик уже добавлен в проект.');
+    }catch(e){setWorkflowError(e.message);}
+    finally{manualTesterBusy=false;if(button)button.disabled=false;}
+}
+function openManualTesterLinkModal(guestId,name,projectId=currentWorkspaceProjectId){
+    manualTesterLinkGuestId=Number(guestId);manualTesterSelectedId=null;manualTesterBusy=false;
+    manualTesterSearchProjectId=Number(projectId);manualTesterSearchSeq++;
+    showWorkflowModal('Связать тестировщика',`<div class="workspace-note">Подтвердите, что найденный аккаунт принадлежит человеку «${escapeHtml(name)}». Привязка выполняется один раз и не пересчитывает готовый финансовый PDF.</div>
+    <div class="field"><label>Поиск зарегистрированного пользователя</label>
+      <input id="wfTesterSearch" type="search" maxlength="120" autocomplete="off" placeholder="Введите имя или фамилию" oninput="searchManualTesterUsers()"></div>
+      <div id="wfTesterMatches" class="tester-candidate-list"><div class="muted">Введите не менее двух символов для поиска.</div></div>`,[
+        {label:'Отмена',className:'button secondary',onClick:closeWorkflowModal},
+        {label:'Связать аккаунт',id:'wfTesterSaveButton',onClick:linkManualTesterAccount}
+    ]);
+}
+async function linkManualTesterAccount(){
+    if(manualTesterBusy)return;
+    if(!manualTesterSelectedId){setWorkflowError('Выберите аккаунт из результатов поиска.');return;}
+    if(!confirm('Вы уверены, что это тот же человек? После привязки исправить соответствие автоматически нельзя.'))return;
+    const button=document.getElementById('wfTesterSaveButton');manualTesterBusy=true;if(button)button.disabled=true;
+    try{
+        await api(`/api/projects/${manualTesterSearchProjectId}/testers/guests/${manualTesterLinkGuestId}/link`,{
+            method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({init_data:tg.initData,telegram_id:manualTesterSelectedId})
+        });
+        closeWorkflowModal();
+        if(currentWorkspace && Number(currentWorkspaceProjectId)===Number(manualTesterSearchProjectId)){
+            await refreshProjectWorkspace();
+            const participants=document.querySelector('#workspaceContent > details');if(participants)participants.open=true;
+        }
+        await refreshProjects();demo('Тестировщик успешно связан с аккаунтом.');
+    }catch(e){setWorkflowError(e.message);}
+    finally{manualTesterBusy=false;if(button)button.disabled=false;}
+}
+
+async function fetchUnlinkedTesterRecords(){
+    return await api('/api/admin/projects/guest-testers/unlinked',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({init_data:tg.initData})
+    });
+}
+async function refreshUnlinkedTesterRecordsButton(){
+    const btn=document.getElementById('unlinkedTestersButton');if(!btn)return;
+    if(!currentUser?.is_admin){btn.classList.add('hidden');return;}
+    const data=await fetchUnlinkedTesterRecords();
+    btn.classList.toggle('hidden',!(data.people||[]).length);
+    if((data.people||[]).length)btn.textContent=`Связать незарегистрированных тестировщиков (${data.people.length})`;
+}
+async function openUnlinkedTesterRecords(){
+    if(!currentUser?.is_admin)return;
+    try{
+        const data=await fetchUnlinkedTesterRecords();const people=data.people||[];
+        if(!people.length){demo('Незарегистрированных тестировщиков для привязки нет.');await refreshUnlinkedTesterRecordsButton();return;}
+        showWorkflowModal('Незарегистрированные тестировщики',
+            '<div class="workspace-note">Здесь можно связать тестировщиков с аккаунтами, в том числе после завершения проектов. Ранее созданные финансовые PDF не изменяются.</div><div id="wfUnlinkedTesterList"></div>',
+            [{label:'Закрыть',className:'button secondary',onClick:closeWorkflowModal}]);
+        const list=document.getElementById('wfUnlinkedTesterList');
+        people.forEach(person=>{
+            const line=document.createElement('div');line.className='participant-line tester-guest-line';line.style.paddingLeft='0';
+            const name=document.createElement('span');const title=document.createElement('strong');title.textContent=person.name;
+            const project=document.createElement('span');project.className='tester-guest-tag';
+            project.textContent=' — '+person.project_name+(person.project_status==='completed'?' (завершён)':'');
+            name.append(title,project);
+            const link=document.createElement('button');link.type='button';link.className='tester-link-button';link.textContent='Связать';
+            link.onclick=()=>openManualTesterLinkModal(Number(person.guest_id),person.name,Number(person.project_id));
+            line.append(name,link);list.appendChild(line);
+        });
+    }catch(e){demo(e.message);}
 }
 
 async function closeAuthorRecruitment(){
